@@ -19,7 +19,8 @@ show appointments or events.
   light/dark mode.
 - **Detach** the calendar by dragging it away from the menu bar (or pressing `D`). It
   becomes a small floating panel that stays open when you switch to other apps. Press `D`
-  again to put it back, or close it with Esc or by clicking the menu-bar icon.
+  again, or drag it back up under the icon, to put it back. Close it with Esc or by clicking
+  the menu-bar icon.
 - Optional **Open at Login** (right-click the icon).
 
 ## Keyboard

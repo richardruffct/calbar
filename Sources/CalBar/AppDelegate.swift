@@ -9,6 +9,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// The calendar torn off the menu bar. Stays open until closed.
     private var panel: NSPanel?
     private var popoverWasDetached = false
+    /// Polls the mouse while a detached calendar is being dragged.
+    private var dockTimer: Timer?
+    /// True during the slide back under the icon.
+    private var docking = false
     private let model = CalendarModel()
     private var keyMonitor: Any?
     private var lastClose = Date.distantPast
@@ -34,6 +38,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             forName: .NSCalendarDayChanged, object: nil, queue: .main, using: refresh))
         observers.append(NotificationCenter.default.addObserver(
             forName: NSNotification.Name.NSSystemClockDidChange, object: nil, queue: .main, using: refresh))
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification, object: nil, queue: .main) { [weak self] note in
+                let window = note.object as? NSWindow
+                MainActor.assumeIsolated { self?.windowMoved(window) }
+            })
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: refresh))
     }
@@ -177,8 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// D key: move the open calendar between the menu bar and a floating window.
     private func toggleDetached() {
         if detachedWindow != nil {
-            closeCalendar()
-            showPopover(resetToToday: false)
+            dock()
         } else if let view = popover.contentViewController?.view, let popoverWindow = view.window {
             let panel = makePanel()
             let content = popoverWindow.convertToScreen(view.convert(view.bounds, to: nil))
@@ -187,6 +195,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             NSApp.activate()
             panel.makeKeyAndOrderFront(nil)
         }
+    }
+
+    // MARK: Docking by dragging back
+
+    /// A detached calendar is moving. Watch until the mouse is released, then
+    /// dock it if it was let go just under the menu-bar icon.
+    private func windowMoved(_ window: NSWindow?) {
+        guard let window, window === detachedWindow, dockTimer == nil, !docking else { return }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dockTick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dockTimer = timer
+        dockTick()
+    }
+
+    private func dockTick() {
+        guard let window = detachedWindow else { return stopDockTimer() }
+        let near = isUnderIcon(window)
+        statusItem.button?.highlight(near)
+        if NSEvent.pressedMouseButtons & 1 == 0 {
+            stopDockTimer()
+            if near { dock() }
+        }
+    }
+
+    private func stopDockTimer() {
+        dockTimer?.invalidate()
+        dockTimer = nil
+        statusItem.button?.highlight(false)
+    }
+
+    /// Puts a detached calendar back under the icon in one movement: a fresh
+    /// popover is shown there invisibly, the floating window slides onto it,
+    /// and then the two swap without any fade.
+    private func dock() {
+        guard !docking, let old = detachedWindow, let button = statusItem.button else { return }
+        let oldPopover = popover
+        let oldIsPanel = old === panel
+        guard let oldView = oldIsPanel ? old.contentView : oldPopover.contentViewController?.view else { return }
+
+        popover = makePopover()
+        popoverWasDetached = false
+        popover.animates = false
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        guard let newView = popover.contentViewController?.view, let newWindow = newView.window else {
+            popover.animates = true
+            return
+        }
+        newWindow.alphaValue = 0
+        docking = true
+
+        // Move the old window so its calendar lines up with the new popover's.
+        let from = old.convertToScreen(oldView.convert(oldView.bounds, to: nil))
+        let to = newWindow.convertToScreen(newView.convert(newView.bounds, to: nil))
+        var target = old.frame
+        target.origin.x += to.minX - from.minX
+        target.origin.y += to.maxY - from.maxY
+
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            old.animator().setFrame(target, display: true)
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.docking = false
+                newWindow.alphaValue = 1
+                if oldIsPanel {
+                    old.orderOut(nil)
+                    old.close()
+                } else {
+                    oldPopover.animates = false
+                    oldPopover.close()
+                }
+                self.popover.animates = true
+                NSApp.activate()
+                newWindow.makeKey()
+                self.startKeyMonitor()
+            }
+        })
+    }
+
+    /// True when the window's top edge is against the menu bar and the icon
+    /// is above it.
+    private func isUnderIcon(_ window: NSWindow) -> Bool {
+        guard let button = statusItem.button, let buttonWindow = button.window else { return false }
+        let icon = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let frame = window.frame
+        return icon.minY - frame.maxY < 40
+            && icon.midX > frame.minX && icon.midX < frame.maxX
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
