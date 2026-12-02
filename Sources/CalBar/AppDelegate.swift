@@ -138,25 +138,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func handleKey(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, characters: String?) -> Bool {
         // Leave ⌘-shortcuts (e.g. ⌘Q) alone.
         if modifiers.contains(.command) { return false }
-        let shift = modifiers.contains(.shift)
+        // ⇧ with a page key jumps further: a year at day level, ten pages otherwise.
+        let pageStep = modifiers.contains(.shift) ? (model.zoom == .days ? 12 : 10) : 1
         switch keyCode {
-        case 123: model.moveDays(-1)                       // ←
-        case 124: model.moveDays(1)                        // →
-        case 126: model.moveDays(-7)                       // ↑
-        case 125: model.moveDays(7)                        // ↓
-        case 116: model.moveMonths(shift ? -12 : -1)       // Page Up  (fn ↑)
-        case 121: model.moveMonths(shift ? 12 : 1)         // Page Down (fn ↓)
-        case 115: model.goToToday()                        // Home (fn ←)
-        case 53:  popover.performClose(nil)                // Esc
+        case 123: model.move(cells: -1)                    // ←
+        case 124: model.move(cells: 1)                     // →
+        case 126: model.move(rows: -1)                     // ↑
+        case 125: model.move(rows: 1)                      // ↓
+        case 116: model.move(pages: -pageStep)             // Page Up  (fn ↑)
+        case 121: model.move(pages: pageStep)              // Page Down (fn ↓)
+        case 115: animated { self.model.goToToday() }      // Home (fn ←)
+        case 36, 76, 49: animated { self.model.zoomIn() }  // Return, Enter, Space
+        case 53:                                           // Esc
+            if model.zoom == .days {
+                popover.performClose(nil)
+            } else {
+                animated { self.model.goToZoom(.days) }
+            }
         default:
             switch characters?.lowercased() {
-            case "t": model.goToToday()
-            case "[": model.moveMonths(shift ? -12 : -1)
-            case "]": model.moveMonths(shift ? 12 : 1)
+            case "t": animated { self.model.goToToday() }
+            case "[", "{": model.move(pages: -pageStep)
+            case "]", "}": model.move(pages: pageStep)
+            case "-", "_": animated { self.model.zoomOut() }
+            case "=", "+": animated { self.model.zoomIn() }
             default: return false
             }
         }
         return true
+    }
+
+    private func animated(_ change: () -> Void) {
+        withAnimation(.easeOut(duration: 0.15), change)
     }
 
     // MARK: Menu
@@ -171,10 +184,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         menu.addItem(.separator())
 
-        let help = NSMenuItem(title: "Keys: arrows move · [ ] or fn↑↓ month · ⇧ for year · T today · Esc close",
-                              action: nil, keyEquivalent: "")
-        help.isEnabled = false
-        menu.addItem(help)
+        for line in ["Arrows: move",
+                     "[ ] or fn↑ fn↓: previous / next page (⇧ jumps further)",
+                     "Click title or −: zoom out · Return or =: zoom in",
+                     "T: today · Esc: back to days, then close"] {
+            let help = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+            help.isEnabled = false
+            menu.addItem(help)
+        }
 
         menu.addItem(.separator())
 
