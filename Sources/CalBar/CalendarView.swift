@@ -87,10 +87,11 @@ struct CalendarView: View {
 
     private var weekdayRow: some View {
         HStack(spacing: 0) {
-            ForEach(Array(model.weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
+            let weekend = model.weekendColumns
+            ForEach(Array(model.weekdaySymbols.enumerated()), id: \.offset) { index, symbol in
                 Text(symbol)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(weekend[index] ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
                     .frame(width: cellWidth, height: weekdayRowHeight)
             }
         }
@@ -125,6 +126,7 @@ struct CalendarView: View {
                         DayCell(
                             day: model.dayNumber(date),
                             inMonth: model.isInDisplayedMonth(date),
+                            isWeekend: model.isWeekend(date),
                             isToday: date == model.today,
                             isSelected: date == model.selected
                         ) {
@@ -252,6 +254,7 @@ private struct PeriodCellView: View {
 private struct DayCell: View {
     let day: Int
     let inMonth: Bool
+    let isWeekend: Bool
     let isToday: Bool
     let isSelected: Bool
     let action: () -> Void
@@ -294,6 +297,9 @@ private struct DayCell: View {
 
     private var fillColor: Color {
         if isToday { return .accentColor }
-        return hovering ? Color.primary.opacity(0.08) : .clear
+        if hovering { return Color.primary.opacity(0.08) }
+        // Weekends get a faint wash, fainter still on spill-over days.
+        if isWeekend { return Color.primary.opacity(inMonth ? 0.045 : 0.025) }
+        return .clear
     }
 }

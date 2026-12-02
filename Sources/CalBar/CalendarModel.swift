@@ -89,6 +89,15 @@ final class CalendarModel: ObservableObject {
         return (0..<7).map { String(symbols[(first + $0) % 7].prefix(2)) }
     }
 
+    /// Which grid columns fall on the weekend, as the locale defines it.
+    var weekendColumns: [Bool] {
+        weeks[0].map(calendar.isDateInWeekend)
+    }
+
+    func isWeekend(_ date: Date) -> Bool {
+        calendar.isDateInWeekend(date)
+    }
+
     func isInDisplayedMonth(_ date: Date) -> Bool {
         calendar.isDate(date, equalTo: month, toGranularity: .month)
     }
