@@ -72,6 +72,7 @@ instead of building it there, you may need to right-click → **Open** the first
 | `make run` | Build and run from `./build` without installing |
 | `make install` | Build, replace `/Applications/CalBar.app` and relaunch |
 | `make clean` | Remove `.build` and `build` |
+| `make icon` | Regenerate `Resources/AppIcon.icns` from `scripts/make-icon.swift` |
 
 You can also open `Package.swift` in Xcode to edit and debug.
 
@@ -90,6 +91,8 @@ rm -rf /Applications/CalBar.app
 Package.swift                 Swift package (executable target, macOS 14+)
 Makefile                      Build, bundle, install
 Resources/Info.plist          App bundle metadata (LSUIElement = menu-bar only)
+Resources/AppIcon.icns        App icon (generated; see `make icon`)
+scripts/make-icon.swift       Draws the app icon in code
 Sources/CalBar/
   main.swift                  App entry point
   AppDelegate.swift           Status item, popover, keyboard handling, menu
