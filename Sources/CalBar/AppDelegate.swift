@@ -3,9 +3,12 @@ import ServiceManagement
 import SwiftUI
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
-    private let popover = NSPopover()
+    private var popover = NSPopover()
+    /// The calendar torn off the menu bar. Stays open until closed.
+    private var panel: NSPanel?
+    private var popoverWasDetached = false
     private let model = CalendarModel()
     private var keyMonitor: Any?
     private var lastClose = Date.distantPast
@@ -21,11 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         updateStatusIcon()
 
-        let host = NSHostingController(rootView: CalendarView(model: model))
-        host.sizingOptions = .preferredContentSize
-        popover.contentViewController = host
-        popover.behavior = .transient
-        popover.delegate = self
+        popover = makePopover()
 
         // Keep "today" and the menu-bar icon right across midnight and sleep.
         let refresh: @Sendable (Notification) -> Void = { [weak self] _ in
@@ -37,6 +36,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             forName: NSNotification.Name.NSSystemClockDidChange, object: nil, queue: .main, using: refresh))
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: refresh))
+    }
+
+    private func makePopover() -> NSPopover {
+        let host = NSHostingController(rootView: CalendarView(model: model))
+        host.sizingOptions = .preferredContentSize
+        let popover = NSPopover()
+        popover.contentViewController = host
+        popover.behavior = .transient
+        popover.delegate = self
+        return popover
     }
 
     private func dayMayHaveChanged() {
@@ -91,7 +100,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             showMenu()
             return
         }
-        if popover.isShown {
+        if let window = detachedWindow {
+            // Detached: bring it forward, or close it if it's already in front.
+            if window.isKeyWindow && NSApp.isActive {
+                closeCalendar()
+            } else {
+                NSApp.activate()
+                window.makeKeyAndOrderFront(nil)
+            }
+        } else if popover.isShown {
             popover.performClose(nil)
         } else if Date().timeIntervalSince(lastClose) > 0.25 {
             // The transient popover already closed itself on mouse-down of this
@@ -100,9 +117,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    private func showPopover() {
+    private func showPopover(resetToToday: Bool = true) {
         guard let button = statusItem.button else { return }
-        model.goToToday()
+        if popoverWasDetached {
+            // A popover that has been detached doesn't show properly under the
+            // icon again, so start with a fresh one.
+            popover = makePopover()
+            popoverWasDetached = false
+        }
+        if resetToToday { model.goToToday() }
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
@@ -111,7 +134,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         lastClose = Date()
-        stopKeyMonitor()
+        if panel?.isVisible != true { stopKeyMonitor() }
+    }
+
+    // MARK: Detaching
+
+    /// Dragging the popover away from the menu bar detaches it in place.
+    func popoverShouldDetach(_ popover: NSPopover) -> Bool { true }
+
+    func popoverDidDetach(_ popover: NSPopover) {
+        popoverWasDetached = true
+        guard let window = popover.contentViewController?.view.window else { return }
+        window.level = .floating
+        window.hidesOnDeactivate = false   // stay open when another app is active
+    }
+
+    /// The calendar's window when it's off the menu bar, either a dragged-off
+    /// popover or the panel the D key opens.
+    private var detachedWindow: NSWindow? {
+        if popover.isDetached, let window = popover.contentViewController?.view.window { return window }
+        if let panel, panel.isVisible { return panel }
+        return nil
+    }
+
+    /// The D key can't detach the popover itself (AppKit has no call for it),
+    /// so it opens this panel in the same place instead.
+    private func makePanel() -> NSPanel {
+        if let panel { return panel }
+        let host = NSHostingController(rootView: CalendarView(model: model))
+        host.sizingOptions = [.minSize, .maxSize]
+        let panel = NSPanel(contentViewController: host)
+        panel.styleMask = [.titled, .closable, .utilityWindow]
+        panel.title = "CalBar"
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false   // stay open when another app is active
+        panel.isReleasedWhenClosed = false
+        panel.delegate = self
+        self.panel = panel
+        return panel
+    }
+
+    /// D key: move the open calendar between the menu bar and a floating window.
+    private func toggleDetached() {
+        if detachedWindow != nil {
+            closeCalendar()
+            showPopover(resetToToday: false)
+        } else if let view = popover.contentViewController?.view, let popoverWindow = view.window {
+            let panel = makePanel()
+            let content = popoverWindow.convertToScreen(view.convert(view.bounds, to: nil))
+            panel.setFrame(panel.frameRect(forContentRect: content), display: false)
+            popover.close()
+            NSApp.activate()
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        startKeyMonitor()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if !popover.isShown { stopKeyMonitor() }
+    }
+
+    private func closeCalendar() {
+        if let panel, panel.isVisible {
+            panel.close()
+        } else if popover.isDetached {
+            popover.close()
+        } else {
+            popover.performClose(nil)
+        }
     }
 
     // MARK: Keyboard
@@ -151,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         case 36, 76, 49: animated { self.model.zoomIn() }  // Return, Enter, Space
         case 53:                                           // Esc
             if model.zoom == .days {
-                popover.performClose(nil)
+                closeCalendar()
             } else {
                 animated { self.model.goToZoom(.days) }
             }
@@ -160,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             case "t": animated { self.model.goToToday() }
             case "[", "{": model.move(pages: -pageStep)
             case "]", "}": model.move(pages: pageStep)
+            case "d": toggleDetached()
             case "-", "_": animated { self.model.zoomOut() }
             case "=", "+": animated { self.model.zoomIn() }
             default: return false
@@ -187,7 +281,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         for line in ["Arrows: move",
                      "[ ] or fn↑ fn↓: previous / next page (⇧ jumps further)",
                      "Click title or −: zoom out · Return or =: zoom in",
-                     "T: today · Esc: back to days, then close"] {
+                     "T: today · Esc: back to days, then close",
+                     "D or drag away: detach / reattach"] {
             let help = NSMenuItem(title: line, action: nil, keyEquivalent: "")
             help.isEnabled = false
             menu.addItem(help)

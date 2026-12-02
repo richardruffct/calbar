@@ -17,6 +17,9 @@ show appointments or events.
 - A footer shows the selected date, how far it is from today ("In 16 days") and the week number.
 - Follows your system locale (first day of the week, 12/24-hour clock, month names) and
   light/dark mode.
+- **Detach** the calendar by dragging it away from the menu bar (or pressing `D`). It
+  becomes a small floating panel that stays open when you switch to other apps. Press `D`
+  again to put it back, or close it with Esc or by clicking the menu-bar icon.
 - Optional **Open at Login** (right-click the icon).
 
 ## Keyboard
@@ -30,6 +33,7 @@ show appointments or events.
 | `-` or click the title | Zoom out |
 | `T` or fn← | Go to today |
 | Esc | Back to the day view, then close |
+| `D` | Detach into a floating panel / reattach to the menu bar |
 
 Right-click (or Control-click) the icon for **Open at Login**, the key list and **Quit**.
 
